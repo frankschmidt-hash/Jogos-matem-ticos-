@@ -75,7 +75,7 @@ setInterval(()=>{try{fightRooms.tick();}catch(error){app.log.error({err:error},"
 const recordedOnlineMatches=new WeakSet<object>();
 
 app.get("/api/leaderboards",async (_request,reply)=>
-  reply.header("Cache-Control","no-store").send({ok:true,rankings:{...leaderboards.snapshot(),"math-fight":fightTrophies.snapshot()}})
+  reply.header("Cache-Control","no-store").send({ok:true,rankings:{...leaderboards.snapshot(),"math-fight":fightTrophies.snapshot()},fightRankingAvailable:fightTrophies.available})
 );
 
 const soloRankSchema=z.object({
