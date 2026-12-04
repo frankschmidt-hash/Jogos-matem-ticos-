@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { FightRooms, TrophyStore } from "./fight-rooms";
+import { SessionManager } from "./session-manager";
+
+const setup=(count:number)=>{
+ const board=new TrophyStore(null),rooms=new FightRooms(board),sessions=new SessionManager();
+ const players=Array.from({length:count},(_,i)=>sessions.claim("Aluno"+i,5,0));
+ const host=players[0]!;
+ const created=rooms.create(host,count,"123",20,0);
+ for(const player of players.slice(1))rooms.join(player,created.code,"123",0);
+ return {board,rooms,players,host,code:created.code};
+};
+function solve(expression:string){
+ const match=expression.match(/^\s*(\d+)\s*([+−-])\s*(\d+)\s*$/);
+ if(!match)throw new Error("Expressão inesperada: "+expression);
+ return String(match[2]==="+"?Number(match[1])+Number(match[3]):Number(match[1])-Number(match[3]));
+}
+describe("Luta online",()=>{
+ for(const count of [2,4,5,6,7,8]){
+  it("conclui chave de "+count+" jogadores e premia apenas campeonato",()=>{
+   const {board,rooms,players,host,code}=setup(count);
+   const started=rooms.start(host,code,0);
+   expect(started.byes.length).toBe(2**Math.ceil(Math.log2(count))-count);
+   let now=1;
+   for(let iteration=0;iteration<50;iteration++){
+    const state=rooms.state(host,code,now);
+    if(state.status==="finished"){
+     expect(state.matches).toHaveLength(count-1);
+     expect(state.champion).toBeTruthy();
+     expect(state.awarded).toBe(count>2);
+     expect(board.snapshot().map(r=>r.score)).toEqual(count>2?[1]:[]);
+     rooms.tick(now+100);expect(board.snapshot().map(r=>r.score)).toEqual(count>2?[1]:[]);
+     return;
+    }
+    const pairs=state.matches.filter(m=>!m.done);
+    for(const pair of pairs){
+     const a=players.find(p=>p.nickname===pair.a)!,b=players.find(p=>p.nickname===pair.b)!;
+     const f=rooms.state(a,code,now).fight!;
+     expect(f.expression).toBeTruthy();
+     const raw=solve(f.expression!);
+     expect(JSON.stringify(f)).not.toContain("correctAnswer");
+     rooms.answer(a,code,f.id,f.round,raw,now++);
+     rooms.answer(b,code,f.id,f.round,raw,now++);
+    }
+   }
+   throw new Error("Campeonato não terminou");
+  });
+ }
+ it("rejeita PIN incorreto, usuário externo, início por convidado e resposta repetida",()=>{
+  const board=new TrophyStore(null),rooms=new FightRooms(board),sessions=new SessionManager();
+  const a=sessions.claim("Alpha",5,0),b=sessions.claim("Beta",5,0),c=sessions.claim("Gama",5,0);
+  const r=rooms.create(a,2,"321",20,0);
+  expect(()=>rooms.join(b,r.code,"000",0)).toThrow(/PIN/);
+  expect(()=>rooms.state(c,r.code,0)).toThrow(/acesso/);
+  rooms.join(b,r.code,"321",0);
+  expect(()=>rooms.start(b,r.code,0)).toThrow(/anfitrião/);
+  const started=rooms.start(a,r.code,0).fight!;
+  rooms.answer(a,r.code,started.id,started.round,solve(started.expression!),1);
+  expect(()=>rooms.answer(a,r.code,started.id,started.round,"0",2)).toThrow(/registrada/);
+  expect(()=>rooms.answer(c,r.code,started.id,started.round,"0",2)).toThrow(/acesso/);
+  expect(board.snapshot()).toEqual([]);
+ });
+ it("guarda todos os campeões, acumula e impede prêmio duplicado após recarregar",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"fight-trophies-"));
+  try{
+   const path=join(dir,"trophies.json"),first=new TrophyStore(path);
+   for(let i=0;i<12;i++)first.award("id"+i,"Aluno"+i,i);
+   first.award("second","Aluno11",20);
+   const reload=new TrophyStore(path);
+   expect(reload.award("second","Aluno11",21)).toBe(false);
+   expect(reload.award("third","Aluno11",22)).toBe(true);
+   expect(reload.snapshot()[0]?.score).toBe(3);
+   expect(reload.snapshot()).toHaveLength(10);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ });
+ it("não entrega troféu por ausência total dos adversários",()=>{
+  const {board,rooms,host,code}=setup(4);
+  rooms.start(host,code,0);rooms.tick(46_000);
+  expect(board.snapshot()).toEqual([]);
+ });
+});
