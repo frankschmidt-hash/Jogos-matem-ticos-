@@ -25,7 +25,12 @@ async function login(name){
  await page.getByRole("button",{name:"Criar sala",exact:true}).waitFor();
  return {context,page,name};
 }
+const lastRead=new WeakMap();
 async function roomState(page,code){
+ const previous=lastRead.get(page)??0;
+ const remaining=1000-(Date.now()-previous);
+ if(remaining>0)await delay(remaining);
+ lastRead.set(page,Date.now());
  return page.evaluate(async code=>{
   const auth=JSON.parse(sessionStorage.getItem("jogos-matematicos-session"));
   const response=await fetch("/api/fight/action",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"state",code,sessionId:auth.sessionId,reconnectToken:auth.reconnectToken})});
@@ -107,6 +112,7 @@ try{
  await a.page.getByText("Prepare-se!",{exact:false}).waitFor();
  const result=await finish([a,b],duel);
  assert.equal(result.champion,a.name);assert.equal(result.awarded,false);assert.deepEqual(await ranking(),[]);
+ console.log("Duelo completo, PIN e reload: OK");
  await Promise.all([a,b].map(p=>p.page.getByRole("button",{name:"Nova sala"}).click()));
  const c=await login("FightQA3"),d=await login("FightQA4");
  const tournament=await create(a,4);
@@ -114,6 +120,7 @@ try{
  await a.page.getByRole("button",{name:"Iniciar campeonato"}).click();
  const final=await finish([a,b,c,d],tournament);
  assert.equal(final.champion,a.name);assert.equal(final.awarded,true);assert.equal(final.matches.length,3);
+ console.log("Campeonato completo: OK");
  for(const p of [a,b,c,d])await p.page.getByText("1 troféu concedido ao campeão",{exact:false}).waitFor({timeout:15000});
  const board=await ranking();assert.equal(board.length,1);assert.equal(board[0].nickname,a.name);assert.equal(board[0].score,1);
  await a.page.goto(base);
