@@ -70,8 +70,8 @@ const footballRooms=new FootballRoomManager();
 const propertyRooms=new PropertyRoomManager();
 const leaderboards=new LeaderboardStore();
 const fightTrophies=new TrophyStore();
-const fightRooms=new FightRooms(fightTrophies);
-setInterval(()=>{try{fightRooms.tick();}catch(error){app.log.error({err:error},"Falha no combate online");}},1000).unref();
+const fightRooms=new FightRooms(fightTrophies,code=>io.to("fight:"+code).emit("fight:changed",code));
+setInterval(()=>{try{fightRooms.tick();}catch(error){app.log.error({err:error},"Falha no combate online");}},250).unref();
 const recordedOnlineMatches=new WeakSet<object>();
 
 app.get("/api/leaderboards",async (_request,reply)=>
@@ -358,6 +358,19 @@ function scheduleFootballKick(code:string){
 }
 
 io.on("connection", socket => {
+  // Fight sockets only carry a change notification; authenticated HTTP supplies private questions.
+  socket.on("fight:subscribe",(payload:unknown,ack?:Ack)=>{
+    const parsed=z.object({sessionId:z.string().uuid(),reconnectToken:z.string().min(1).max(200),code:z.string().regex(/^\d{6}$/)}).strict().safeParse(payload);
+    if(!parsed.success)return ack?.({ok:false});
+    try{
+      const d=parsed.data,session=manager.heartbeat(d.sessionId,d.reconnectToken);
+      roomInfrastructure.assertActionRate("fight-subscribe",session.sessionId,Date.now(),30,60_000);
+      fightRooms.state(session,d.code);
+      const old=socket.data.fightSubscription as string|undefined;
+      if(old&&old!==d.code)void socket.leave("fight:"+old);
+      socket.data.fightSubscription=d.code;void socket.join("fight:"+d.code);ack?.({ok:true});
+    }catch{ack?.({ok:false});}
+  });
   socket.on("session:heartbeat", (payload:unknown, ack?:Ack) => {
     const parsed=heartbeatSchema.safeParse(payload);
     if(!parsed.success) return ack?.({ok:false,error:"Payload inválido."});
