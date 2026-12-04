@@ -54,6 +54,7 @@ function HomeRankings(){
       {RANKING_INFO.map(item=><article key={item.id} className="ranking-card">
         <header><h3>{item.title}</h3><p>{item.hint}</p></header>
         {boards===null?<p className="rankings-empty">Carregando classificação...</p>:
+          item.id==="math-fight"&&boards.fightUnavailable?<p className="rankings-warning" role="status">Ranking de troféus temporariamente indisponível.</p>:
           boards[item.id].length===0?<p className="rankings-empty">Sem resultados ainda. Seja o primeiro!</p>:
           <ol className="ranking-list">{boards[item.id].slice(0,10).map((entry,index)=>
             <li key={entry.nickname}><span className="ranking-place">{index+1}º</span>
