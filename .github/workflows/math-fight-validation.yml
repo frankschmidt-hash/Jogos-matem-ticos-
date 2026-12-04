@@ -22,7 +22,7 @@ jobs:
       - name: Verify patched Socket.IO WebSocket dependency
         run: |
           npm ls engine.io-client ws
-          npm audit --omit=dev --audit-level=high
+          npm run security:check
       - name: Reproduce the exact Railway Docker build
         run: docker build --progress=plain -t math-fight-release-check .
       - name: Install headless Chromium
