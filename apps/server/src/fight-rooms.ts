@@ -11,7 +11,7 @@ export type FightAppearance={style:typeof FIGHT_STYLES[number];color:typeof FIGH
 const DEFAULT_APPEARANCE:FightAppearance={style:"Boxe",color:"#514bc8"};
 type Member={id:string;name:string;lastSeen:number;left:boolean;appearance:FightAppearance};
 type Answer={correct:boolean;elapsed:number};
-type Match={id:string;a:string;b:string;hp:[number,number];correct:[number,number];attempts:[number,number];time:[number,number];round:number;question:MathQuestion;openedAt:number;deadline:number;answers:Map<string,Answer>;winner:string|null;done:boolean;lastHit:string|null};
+type Match={id:string;a:string;b:string;hp:[number,number];correct:[number,number];attempts:[number,number];time:[number,number];round:number;question:MathQuestion;openedAt:number;announced:boolean;deadline:number;answers:Map<string,Answer>;winner:string|null;done:boolean;lastHit:string|null};
 type Room={code:string;pin:string;host:string;capacity:number;grade:GradeSelection;duration:number;members:Member[];status:"waiting"|"playing"|"finished"|"cancelled";stage:number;matches:Match[];history:Match[];byes:string[];champion:string|null;id:string;updated:number;awarded:boolean;message:string};
 const GRACE=45_000;
 const MAX_AGE=30*60_000;
@@ -55,7 +55,7 @@ export class TrophyStore {
 
 export class FightRooms {
   private rooms=new Map<string,Room>();
-  constructor(private trophies:TrophyStore){}
+  constructor(private trophies:TrophyStore,private notify:(code:string)=>void=()=>{}){}
   private memberRoom(id:string){return [...this.rooms.values()].find(r=>r.members.some(m=>m.id===id&&!m.left)&&r.status!=="finished"&&r.status!=="cancelled");}
   private room(code:string,id:string){const r=this.rooms.get(code);if(!r||!r.members.some(m=>m.id===id&&!m.left))return fail("Sala não encontrada ou acesso negado.");return r;}
   private member(s:PlayerSession,now:number,appearance:FightAppearance=DEFAULT_APPEARANCE):Member{return {id:s.sessionId,name:s.nickname,lastSeen:now,left:false,appearance:{...appearance}};}
@@ -73,7 +73,7 @@ export class FightRooms {
     if(![2,4,5,6,7,8].includes(capacity)||![20,30,40,60].includes(duration)||!/^([0-9]{3,6})?$/.test(pin))return fail("Configuração inválida.");
     let code:string;do{code=randomInt(100000,1000000).toString();}while(this.rooms.has(code));
     const r:Room={code,pin,host:s.sessionId,capacity,grade:s.gradeLevel,duration,members:[this.member(s,now,appearance)],status:"waiting",stage:0,matches:[],history:[],byes:[],champion:null,id:randomUUID(),updated:now,awarded:false,message:""};
-    this.rooms.set(code,r);return this.snapshot(r,s.sessionId,now);
+    this.rooms.set(code,r);this.notify(code);return this.snapshot(r,s.sessionId,now);
   }
   join(s:PlayerSession,code:string,pin:string,now=Date.now(),appearance:FightAppearance=DEFAULT_APPEARANCE){
     this.tick(now);
@@ -82,7 +82,7 @@ export class FightRooms {
     if(r.pin!==pin)return fail("PIN incorreto.");
     if(s.gradeLevel!==r.grade)return fail("Escolha uma sala do mesmo nível de contas.");
     if(this.memberRoom(s.sessionId))return fail("Saia da sala anterior primeiro.");
-    r.members.push(this.member(s,now,appearance));r.updated=now;return this.snapshot(r,s.sessionId,now);
+    r.members.push(this.member(s,now,appearance));r.updated=now;this.notify(code);return this.snapshot(r,s.sessionId,now);
   }
   state(s:PlayerSession,code:string,now=Date.now()){
     this.tick(now);const r=this.room(code,s.sessionId);
@@ -103,8 +103,9 @@ export class FightRooms {
     r.byes=ids.slice(0,size-ids.length);
     const remaining=ids.slice(r.byes.length);r.matches=[];
     for(let i=0;i<remaining.length;i+=2){
-      r.matches.push({id:randomUUID(),a:remaining[i]!,b:remaining[i+1]!,hp:[100,100],correct:[0,0],attempts:[0,0],time:[0,0],round:1,question:this.newQuestion(r),openedAt:now+ROUND_READY_MS,deadline:now+ROUND_READY_MS+r.duration*1000,answers:new Map(),winner:null,done:false,lastHit:null});
+      r.matches.push({id:randomUUID(),a:remaining[i]!,b:remaining[i+1]!,hp:[100,100],correct:[0,0],attempts:[0,0],time:[0,0],round:1,question:this.newQuestion(r),openedAt:now+ROUND_READY_MS,announced:false,deadline:now+ROUND_READY_MS+r.duration*1000,answers:new Map(),winner:null,done:false,lastHit:null});
     }
+    this.notify(r.code);
   }
   answer(s:PlayerSession,code:string,matchId:string,round:number,raw:string,now=Date.now()){
     this.tick(now);const r=this.room(code,s.sessionId);
@@ -114,7 +115,7 @@ export class FightRooms {
     m.attempts[m.a===s.sessionId?0:1]++;
     m.answers.set(s.sessionId,{correct:validateAnswer(m.question,raw),elapsed:Math.max(0,now-m.openedAt)});
     if(m.answers.size===2)this.resolve(r,m,now);
-    this.advance(r,now);
+    this.advance(r,now);this.notify(code);
     return this.snapshot(r,s.sessionId,now);
   }
   leave(s:PlayerSession,code:string,now=Date.now()){
@@ -123,6 +124,7 @@ export class FightRooms {
       r.members=r.members.filter(m=>m.id!==s.sessionId);
       if(!r.members.length)this.rooms.delete(code);else if(r.host===s.sessionId)r.host=r.members[0]!.id;
     }else if(r.status==="playing"){r.members.find(m=>m.id===s.sessionId)!.left=true;this.tick(now);}
+    this.notify(code);
   }
   private resolve(r:Room,m:Match,now:number){
     const a=m.answers.get(m.a),b=m.answers.get(m.b);
@@ -132,15 +134,15 @@ export class FightRooms {
     if(win!==null){const other=win===0?1:0;m.hp[other]=Math.max(0,m.hp[other]-25);}
     if(m.hp[0]===0||m.hp[1]===0||m.round>=12){
       const diff=m.hp[0]-m.hp[1]||m.correct[0]-m.correct[1]||m.time[1]-m.time[0];
-      if(diff!==0||m.round>=MAX_FIGHT_ROUNDS){m.winner=diff>0?m.a:diff<0?m.b:null;m.done=true;return;}
+      if(diff!==0||m.round>=MAX_FIGHT_ROUNDS){m.winner=diff>0?m.a:diff<0?m.b:null;m.done=true;this.notify(r.code);return;}
     }
-    m.round++;m.answers.clear();m.question=this.newQuestion(r);m.openedAt=now+ROUND_READY_MS;m.deadline=m.openedAt+r.duration*1000;
+    m.round++;m.answers.clear();m.question=this.newQuestion(r);m.openedAt=now+ROUND_READY_MS;m.announced=false;m.deadline=m.openedAt+r.duration*1000;this.notify(r.code);
   }
   private advance(r:Room,now:number){
     if(r.status!=="playing"||!r.matches.every(m=>m.done))return;
     const winners=[...r.byes,...r.matches.flatMap(m=>m.winner?[m.winner]:[])].filter(id=>{const p=r.members.find(m=>m.id===id)!;return !p.left&&now-p.lastSeen<=GRACE;});
     r.history.push(...r.matches);
-    if(winners.length===0){r.status="cancelled";r.message="Nenhum participante apto a avançar. Encerrado sem troféu.";r.updated=now;return;}
+    if(winners.length===0){r.status="cancelled";r.message="Nenhum participante apto a avançar. Encerrado sem troféu.";r.updated=now;this.notify(r.code);return;}
     if(winners.length===1){
       r.champion=winners[0]!;r.status="finished";r.updated=now;
       const final=r.matches.find(m=>m.winner===r.champion);
@@ -150,14 +152,16 @@ export class FightRooms {
         catch{r.message="Falha ao salvar troféu. Procure o responsável pelo portal.";}
       }
       if(r.capacity>=4&&!r.awarded&&!r.message)r.message="Final sem participação matemática suficiente dos dois jogadores; nenhum troféu concedido.";
-      return;
+      this.notify(r.code);return;
     }
     this.openStage(r,winners,now);
   }
   tick(now=Date.now()){
     for(const r of this.rooms.values()){
       if(r.status==="waiting"){
+        const before=r.members.length;
         r.members=r.members.filter(m=>!m.left&&now-m.lastSeen<=GRACE);
+        if(before!==r.members.length)this.notify(r.code);
         if(!r.members.length){this.rooms.delete(r.code);continue;}
         if(!r.members.some(m=>m.id===r.host))r.host=r.members[0]!.id;
       }else if(r.status==="playing"){
@@ -165,8 +169,9 @@ export class FightRooms {
           if(m.done)continue;
           const absent=(id:string)=>{const p=r.members.find(p=>p.id===id)!;return p.left||now-p.lastSeen>GRACE;};
           const a=absent(m.a),b=absent(m.b);
-          if(a||b){m.done=true;m.winner=a===b?null:a?m.b:m.a;}
+          if(a||b){m.done=true;m.winner=a===b?null:a?m.b:m.a;this.notify(r.code);}
           else if(now>=m.deadline)this.resolve(r,m,now);
+          else if(!m.announced&&now>=m.openedAt){m.announced=true;this.notify(r.code);}
         }
         this.advance(r,now);
       }else if(now-r.updated>MAX_AGE)this.rooms.delete(r.code);
