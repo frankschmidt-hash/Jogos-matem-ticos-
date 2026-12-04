@@ -60,7 +60,7 @@ export function OnlineMathFight({session,color,style,onExit}:{session:ClientSess
    }catch{if(!disposed.current)setListError(true);}
  }
  async function perform(payload:Request,quiet=false){
-   if(pending.current)return;
+   if(pending.current){if(quiet)return;while(pending.current&&!disposed.current)await new Promise(resolve=>window.setTimeout(resolve,50));if(disposed.current)return;}
    pending.current=true;const serial=++sequence.current;
    if(!quiet)setBusy(true);
    try{
