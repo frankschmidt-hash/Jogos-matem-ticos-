@@ -26,7 +26,8 @@ const RANKING_INFO=[
   {id:"property-math",title:"Banco Imobiliário",unit:"CP",hint:"Maior patrimônio"},
   {id:"crazy-race",title:"Corrida Maluca",unit:"acertos",hint:"Mais contas corretas"},
   {id:"number-race",title:"Corrida Numérica",unit:"acertos",hint:"Mais contas corretas"},
-  {id:"math-football",title:"Futebol Matemático",unit:"gols",hint:"Maior número de gols"}
+  {id:"math-football",title:"Futebol Matemático",unit:"gols",hint:"Maior número de gols"},
+  {id:"math-fight",title:"Luta Matemática",unit:"troféus",hint:"Total de campeonatos conquistados"}
 ] as const;
 
 function HomeRankings(){
@@ -44,7 +45,7 @@ function HomeRankings(){
   return <section className="home-rankings" aria-labelledby="rankings-title">
     <div className="rankings-heading">
       <div><p className="eyebrow">Hall dos campeões</p><h2 id="rankings-title">Top 10 de cada jogo</h2>
-        <p className="muted">Melhor resultado por nickname. Os adversários do computador não participam.</p>
+        <p className="muted">Melhor resultado por nickname; na Luta Matemática, total de troféus de campeonatos. Os adversários do computador não participam.</p>
       </div>
       <span className="rankings-refresh">Atualização automática</span>
     </div>
