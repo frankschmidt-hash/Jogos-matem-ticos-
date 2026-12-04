@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FightRooms, TrophyStore } from "./fight-rooms";
+import { FightRooms, TrophyStore, ROUND_READY_MS, MAX_FIGHT_ROUNDS } from "./fight-rooms";
 import { SessionManager } from "./session-manager";
 
 const setup=(count:number)=>{
@@ -24,8 +24,10 @@ describe("Luta online",()=>{
    const {board,rooms,players,host,code}=setup(count);
    const started=rooms.start(host,code,0);
    expect(started.byes.length).toBe(2**Math.ceil(Math.log2(count))-count);
-   let now=1;
+   let now=0;
    for(let iteration=0;iteration<50;iteration++){
+    now+=ROUND_READY_MS+10;
+    for(const player of players)rooms.state(player,code,now);
     const state=rooms.state(host,code,now);
     if(state.status==="finished"){
      expect(state.matches).toHaveLength(count-1);
@@ -57,10 +59,51 @@ describe("Luta online",()=>{
   expect(()=>rooms.state(c,r.code,0)).toThrow(/acesso/);
   rooms.join(b,r.code,"321",0);
   expect(()=>rooms.start(b,r.code,0)).toThrow(/anfitrião/);
-  const started=rooms.start(a,r.code,0).fight!;
-  rooms.answer(a,r.code,started.id,started.round,solve(started.expression!),1);
-  expect(()=>rooms.answer(a,r.code,started.id,started.round,"0",2)).toThrow(/registrada/);
-  expect(()=>rooms.answer(c,r.code,started.id,started.round,"0",2)).toThrow(/acesso/);
+  const early=rooms.start(a,r.code,0).fight!;
+  expect(early.expression).toBeNull();
+  expect(()=>rooms.answer(a,r.code,early.id,early.round,"0",1)).toThrow(/rodada/);
+  const started=rooms.state(a,r.code,ROUND_READY_MS).fight!;
+  rooms.answer(a,r.code,started.id,started.round,solve(started.expression!),ROUND_READY_MS+1);
+  expect(()=>rooms.answer(a,r.code,started.id,started.round,"0",ROUND_READY_MS+2)).toThrow(/registrada/);
+  expect(()=>rooms.answer(c,r.code,started.id,started.round,"0",ROUND_READY_MS+2)).toThrow(/acesso/);
+  expect(board.snapshot()).toEqual([]);
+ });
+ it("recupera a sala autenticada e mantém ocultas as questões antes do início",()=>{
+  const {rooms,players,host,code}=setup(2);
+  expect(rooms.recover(host,1)?.code).toBe(code);
+  const a=rooms.start(host,code,2).fight!;
+  const b=rooms.state(players[1]!,code,2).fight!;
+  expect(a.expression).toBeNull();expect(b.expression).toBeNull();
+  expect(a.openedAt).toBe(b.openedAt);expect(a.deadline).toBe(b.deadline);
+  const t=2+ROUND_READY_MS;
+  expect(rooms.state(host,code,t).fight?.expression).toBe(rooms.state(players[1]!,code,t).fight?.expression);
+ });
+ it("empate tem prorrogação limitada sem atribuir vitória aleatória",()=>{
+  const {rooms,players,host,code,board}=setup(2);
+  rooms.start(host,code,0);
+  let now=ROUND_READY_MS;
+  for(let n=1;n<=MAX_FIGHT_ROUNDS;n++){
+    const a=rooms.state(host,code,now).fight!;
+    expect(a.round).toBe(n);
+    rooms.state(players[1]!,code,now);
+    rooms.answer(host,code,a.id,n,"-999999",now);
+    rooms.answer(players[1]!,code,a.id,n,"-999999",now);
+    if(n===12)expect(rooms.state(host,code,now).status).toBe("playing");
+    now+=ROUND_READY_MS;
+  }
+  expect(rooms.state(host,code,now).status).toBe("cancelled");
+  expect(board.snapshot()).toEqual([]);
+ });
+ it("a desistência dupla não cancela as outras lutas de uma competição",()=>{
+  const {rooms,players,host,code,board}=setup(8);
+  const started=rooms.start(host,code,0);
+  const pair=started.matches[0]!;
+  rooms.leave(players.find(p=>p.nickname===pair.a)!,code,10);
+  rooms.leave(players.find(p=>p.nickname===pair.b)!,code,11);
+  const remaining=players.find(p=>p.nickname!==pair.a&&p.nickname!==pair.b)!;
+  const state=rooms.state(remaining,code,12);
+  expect(state.status).toBe("playing");
+  expect(state.matches.filter(m=>!m.done)).toHaveLength(3);
   expect(board.snapshot()).toEqual([]);
  });
  it("guarda todos os campeões, acumula e impede prêmio duplicado após recarregar",()=>{
