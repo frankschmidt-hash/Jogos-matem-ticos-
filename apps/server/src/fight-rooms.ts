@@ -118,7 +118,7 @@ export class FightRooms {
     m.attempts[m.a===s.sessionId?0:1]++;
     m.answers.set(s.sessionId,{correct:validateAnswer(m.question,raw),elapsed:Math.max(0,now-m.openedAt)});
     if(m.answers.size===2)this.resolve(r,m,now);
-    this.advance(r,now);this.notify(code);
+    this.advance(r,now);
     return this.snapshot(r,s.sessionId,now);
   }
   leave(s:PlayerSession,code:string,now=Date.now()){
@@ -185,8 +185,11 @@ export class FightRooms {
           else if(!m.announced&&now>=m.openedAt){m.announced=true;this.notify(r.code);}
         }
         this.advance(r,now);
-      }else if(r.pendingAward){this.persistAward(r,now);}
-      else if(now-r.updated>MAX_AGE)this.rooms.delete(r.code);
+      }else if(r.pendingAward&&now-r.updated<=MAX_AGE){this.persistAward(r,now);}
+      else if(now-r.updated>MAX_AGE){
+        if(r.pendingAward)console.error("Troféu não persistido após janela de recuperação",r.id,r.champion);
+        this.rooms.delete(r.code);
+      }
     }
   }
   private snapshot(r:Room,id:string,now:number){
