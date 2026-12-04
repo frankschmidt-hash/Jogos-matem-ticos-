@@ -129,7 +129,7 @@ app.post("/api/fight/action",async(request,reply)=>{
  try{session=manager.heartbeat(d.sessionId,d.reconnectToken);}
  catch{return reply.code(401).send({ok:false,error:"Sessão inválida ou expirada."});}
  try{
-   roomInfrastructure.assertActionRate("fight:"+d.action+":"+session.sessionId,session.sessionId,Date.now(),d.action==="state"||d.action==="recover"?120:d.action==="answer"?90:20,60_000);
+   roomInfrastructure.assertActionRate("fight:"+d.action+":"+session.sessionId,session.sessionId,Date.now(),d.action==="state"?300:d.action==="recover"?30:d.action==="answer"?90:20,60_000);
    let room;
    if(d.action==="create")room=fightRooms.create(session,d.capacity??2,d.pin??"",d.duration??30,Date.now(),d.appearance);
    else if(d.action==="recover")room=fightRooms.recover(session);
