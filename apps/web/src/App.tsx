@@ -283,7 +283,7 @@ export function App(){
       <Route path="/game/crazy-race" element={session?<CrazyRace session={session}/>:<Navigate to="/" replace/>}/>
       <Route path="/game/number-race" element={session?<NumberRace session={session}/>:<Navigate to="/" replace/>}/>
       <Route path="/game/math-football" element={session?<MathFootball session={session} onSessionChange={setSession}/>:<Navigate to="/" replace/>}/>
-      <Route path="/game/math-fight" element={session?<MathFight session={session}/>:<Navigate to="/" replace/>}/>
+      <Route path="/game/math-fight" element={session?<MathFight session={session} onSessionChange={setSession}/>:<Navigate to="/" replace/>}/>
       {GAME_CATALOG.filter(g=>g.id!=="property-math"&&g.id!=="crazy-race"&&g.id!=="number-race"&&g.id!=="math-football"&&g.id!=="math-fight").map(g=>
         <Route key={g.id} path={"/game/"+g.id} element={session?<GamePlaceholder id={g.id}/>:<Navigate to="/" replace/>}/>
       )}
