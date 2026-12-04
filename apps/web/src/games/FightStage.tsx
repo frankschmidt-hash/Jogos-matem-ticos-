@@ -22,6 +22,7 @@ type FightStageProps = {
   impact:ArenaImpact|null;
   color:string;
   fighterStyle:FighterStyle;
+  opponentName?:string;
 };
 
 function isStrike(pose:FighterPose) {
@@ -40,7 +41,7 @@ function actorClasses(side:ImpactSide,pose:FighterPose) {
   ].filter(Boolean).join(" ");
 }
 
-export function FightStage({motion,impact,color,fighterStyle}:FightStageProps) {
+export function FightStage({motion,impact,color,fighterStyle,opponentName}:FightStageProps) {
   const cue=impact?.cue;
   const isExchange=isStrike(motion.player)||isStrike(motion.cpu);
   const className=[
@@ -61,7 +62,7 @@ export function FightStage({motion,impact,color,fighterStyle}:FightStageProps) {
     </div>
     <span className="fight-stage-vs" aria-hidden="true">VS</span>
     <div className={actorClasses("cpu",motion.cpu)}>
-      <FighterFigure key={`cpu-${motion.seq}`} color="#de7651" fighterStyle="Boxe" enemy pose={motion.cpu} label="Desafiante CPU"/>
+      <FighterFigure key={`cpu-${motion.seq}`} color="#de7651" fighterStyle="Boxe" enemy pose={motion.cpu} label={opponentName??"Desafiante CPU"}/>
     </div>
     {cue&&<div key={motion.seq} className="fight-impact-layer" aria-hidden="true">
       <span className={`fight-impact-burst fight-impact-burst--${cue.grade} fight-impact-burst--${side} fight-impact-burst--${zone}`}/>
