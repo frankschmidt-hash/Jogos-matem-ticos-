@@ -1,0 +1,39 @@
+name: Math Fight validation
+on:
+  pull_request:
+  push:
+    branches: ["feat/math-fight-online-tournaments"]
+concurrency:
+  group: math-fight-validation-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --legacy-peer-deps --no-audit --no-fund
+      - run: npm run release:check
+      - name: Install headless Chromium
+        run: |
+          npm install --no-save --package-lock=false --legacy-peer-deps --no-audit --no-fund playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Test real isolated browser sessions
+        shell: bash
+        run: |
+          export PORT=3001 NODE_ENV=production SERVE_WEB=true WEB_ORIGIN=http://localhost:3001
+          export LEADERBOARD_DATA_PATH="$RUNNER_TEMP/fight-qa-rankings.json"
+          npm start > "$RUNNER_TEMP/fight-qa-server.log" 2>&1 &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true; tail -n 100 "$RUNNER_TEMP/fight-qa-server.log"' EXIT
+          for i in {1..60}; do
+            if curl -fsS http://localhost:3001/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:3001/health
+          node scripts/test-math-fight-browser.mjs

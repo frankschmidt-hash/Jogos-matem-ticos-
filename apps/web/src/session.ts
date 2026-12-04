@@ -54,14 +54,14 @@ async function postSession(path:string, body:object) {
 
 export type LeaderboardGame="property-math"|"crazy-race"|"number-race"|"math-football";
 export type LeaderboardEntry={nickname:string;score:number;secondary:number;achievedAt:number};
-export type Leaderboards=Record<LeaderboardGame,LeaderboardEntry[]>;
+export type Leaderboards=Record<LeaderboardGame|"math-fight",LeaderboardEntry[]>&{fightUnavailable?:boolean};
 
 export async function fetchLeaderboards():Promise<Leaderboards>{
   const response=await fetch(apiBase+"/api/leaderboards",{cache:"no-store"});
   if(!response.ok) throw new Error("Ranking indisponível.");
-  const data=await response.json() as {ok:boolean;rankings:Leaderboards};
+  const data=await response.json() as {ok:boolean;rankings:Leaderboards;fightRankingAvailable?:boolean};
   if(!data.ok) throw new Error("Ranking indisponível.");
-  return data.rankings;
+  return {...data.rankings,"math-fight":data.rankings["math-fight"]??[],fightUnavailable:data.fightRankingAvailable===false};
 }
 
 export async function recordSoloResult(session:ClientSession,gameId:LeaderboardGame,

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { netWorth } from "@jogos/property-game";
+import { FightRooms, TrophyStore, FIGHT_STYLES, FIGHT_COLORS, MAX_FIGHT_ROUNDS } from "./fight-rooms";
 import { LeaderboardStore, LEADERBOARD_GAMES, SCORE_LIMITS } from "./leaderboard";
 import { Server } from "socket.io";
 import {
@@ -68,10 +69,13 @@ const numberRooms=new NumberRaceRoomManager();
 const footballRooms=new FootballRoomManager();
 const propertyRooms=new PropertyRoomManager();
 const leaderboards=new LeaderboardStore();
+const fightTrophies=new TrophyStore();
+const fightRooms=new FightRooms(fightTrophies,code=>io.to("fight:"+code).emit("fight:changed",code));
+setInterval(()=>{try{fightRooms.tick();}catch(error){app.log.error({err:error},"Falha no combate online");}},250).unref();
 const recordedOnlineMatches=new WeakSet<object>();
 
 app.get("/api/leaderboards",async (_request,reply)=>
-  reply.header("Cache-Control","no-store").send({ok:true,rankings:leaderboards.snapshot()})
+  reply.header("Cache-Control","no-store").send({ok:true,rankings:{...leaderboards.snapshot(),"math-fight":fightTrophies.snapshot()},fightRankingAvailable:fightTrophies.available})
 );
 
 const soloRankSchema=z.object({
@@ -105,6 +109,45 @@ const saveOnlineRank=(run:object,game:typeof LEADERBOARD_GAMES[number],
   recordedOnlineMatches.add(run);
   for(const player of players) leaderboards.record(game,player.nickname,player.score,player.secondary??0);
 };
+
+
+const fightRequest=z.object({
+ sessionId:z.string().uuid(),reconnectToken:z.string().min(1).max(200),
+ action:z.enum(["create","join","state","start","answer","leave","recover"]),
+ code:z.string().regex(/^\d{6}$/).optional(),pin:z.string().regex(/^(\d{3,6})?$/).optional(),
+ capacity:z.union([z.literal(2),z.literal(4),z.literal(5),z.literal(6),z.literal(7),z.literal(8)]).optional(),
+ duration:z.union([z.literal(20),z.literal(30),z.literal(40),z.literal(60)]).optional(),
+ appearance:z.object({style:z.enum(FIGHT_STYLES),color:z.enum(FIGHT_COLORS)}).strict().optional(),
+ matchId:z.string().uuid().optional(),round:z.number().int().min(1).max(MAX_FIGHT_ROUNDS).optional(),answer:z.string().trim().min(1).max(80).optional()
+}).strict();
+app.get("/api/fight/rooms",async (_request,reply)=>reply.header("Cache-Control","no-store").send({ok:true,rooms:fightRooms.list()}));
+app.post("/api/fight/action",async(request,reply)=>{
+ const parsed=fightRequest.safeParse(request.body);
+ if(!parsed.success)return reply.code(400).send({ok:false,error:"Dados inválidos."});
+ const d=parsed.data;
+ let session;
+ try{session=manager.heartbeat(d.sessionId,d.reconnectToken);}
+ catch{return reply.code(401).send({ok:false,error:"Sessão inválida ou expirada."});}
+ try{
+   roomInfrastructure.assertActionRate("fight:"+d.action+":"+session.sessionId,session.sessionId,Date.now(),d.action==="state"?300:d.action==="recover"?30:d.action==="answer"?90:20,60_000);
+   let room;
+   if(d.action==="create")room=fightRooms.create(session,d.capacity??2,d.pin??"",d.duration??30,Date.now(),d.appearance);
+   else if(d.action==="recover")room=fightRooms.recover(session);
+   else{
+     if(!d.code)throw new Error("Informe o código da sala.");
+     switch(d.action){
+       case "join":room=fightRooms.join(session,d.code,d.pin??"",Date.now(),d.appearance);break;
+       case "state":room=fightRooms.state(session,d.code);break;
+       case "start":room=fightRooms.start(session,d.code);break;
+       case "answer":
+         if(!d.matchId||!d.round||!d.answer)throw new Error("Resposta inválida.");
+         room=fightRooms.answer(session,d.code,d.matchId,d.round,d.answer);break;
+       case "leave":fightRooms.leave(session,d.code);break;
+     }
+   }
+   return reply.header("Cache-Control","no-store").send({ok:true,room:room??null});
+ }catch(error){return reply.code(409).send({ok:false,error:error instanceof Error?error.message:"Falha na sala."});}
+});
 
 app.get("/health", async () => ({ ok:true, service:"jogos-matematicos-server" }));
 // Public discovery is read-only; PIN and authentication remain mandatory for entry.
@@ -315,6 +358,19 @@ function scheduleFootballKick(code:string){
 }
 
 io.on("connection", socket => {
+  // Fight sockets only carry a change notification; authenticated HTTP supplies private questions.
+  socket.on("fight:subscribe",(payload:unknown,ack?:Ack)=>{
+    const parsed=z.object({sessionId:z.string().uuid(),reconnectToken:z.string().min(1).max(200),code:z.string().regex(/^\d{6}$/)}).strict().safeParse(payload);
+    if(!parsed.success)return ack?.({ok:false});
+    try{
+      const d=parsed.data,session=manager.heartbeat(d.sessionId,d.reconnectToken);
+      roomInfrastructure.assertActionRate("fight-subscribe",session.sessionId,Date.now(),30,60_000);
+      fightRooms.state(session,d.code);
+      const old=socket.data.fightSubscription as string|undefined;
+      if(old&&old!==d.code)void socket.leave("fight:"+old);
+      socket.data.fightSubscription=d.code;void socket.join("fight:"+d.code);ack?.({ok:true});
+    }catch{ack?.({ok:false});}
+  });
   socket.on("session:heartbeat", (payload:unknown, ack?:Ack) => {
     const parsed=heartbeatSchema.safeParse(payload);
     if(!parsed.success) return ack?.({ok:false,error:"Payload inválido."});

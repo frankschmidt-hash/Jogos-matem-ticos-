@@ -1,5 +1,6 @@
 type FightHudProps={
   playerName:string;
+  opponentName?:string;
   playerHp:number;
   cpuHp:number;
   remaining:number;
@@ -18,7 +19,7 @@ function HealthBar({value,flipped=false,label}:{value:number;flipped?:boolean;la
     </div>
   </div>;
 }
-export function FightHud({playerName,playerHp,cpuHp,remaining,duration,turn,active,resolving,impact}:FightHudProps){
+export function FightHud({playerName,opponentName,playerHp,cpuHp,remaining,duration,turn,active,resolving,impact}:FightHudProps){
   const showClock=active&&!resolving;
   const closeToTimeout=showClock&&remaining<=Math.ceil(duration*.2);
   return <div className="fight-hud" aria-label="Painel de combate">
@@ -36,7 +37,7 @@ export function FightHud({playerName,playerHp,cpuHp,remaining,duration,turn,acti
       <span className="fight-hud-state">{!active?"RESULTADO":resolving?"COMBATE":turn==="attack"?"ATACAR":"DEFENDER"}</span>
     </div>
     <div className={`fight-hud-fighter fight-hud-fighter--cpu ${impact?.defender==="cpu"?(impact.blocked?"fight-hud-fighter--blocked":"fight-hud-fighter--damaged"):""}`}>
-      <div className="fight-hud-name"><span className="fight-hud-side">COMPUTADOR</span><strong>Desafiante CPU</strong></div>
+      <div className="fight-hud-name"><span className="fight-hud-side">{opponentName?"JOGADOR 2":"COMPUTADOR"}</span><strong>{opponentName??"Desafiante CPU"}</strong></div>
       <HealthBar value={cpuHp} flipped label="Vida do adversário"/>
       <span className="fight-hud-hp">{cpuHp} <small>/ 100 HP</small></span>
     </div>

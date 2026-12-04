@@ -26,7 +26,8 @@ const RANKING_INFO=[
   {id:"property-math",title:"Banco Imobiliário",unit:"CP",hint:"Maior patrimônio"},
   {id:"crazy-race",title:"Corrida Maluca",unit:"acertos",hint:"Mais contas corretas"},
   {id:"number-race",title:"Corrida Numérica",unit:"acertos",hint:"Mais contas corretas"},
-  {id:"math-football",title:"Futebol Matemático",unit:"gols",hint:"Maior número de gols"}
+  {id:"math-football",title:"Futebol Matemático",unit:"gols",hint:"Maior número de gols"},
+  {id:"math-fight",title:"Luta Matemática",unit:"troféus",hint:"Total de campeonatos conquistados"}
 ] as const;
 
 function HomeRankings(){
@@ -44,7 +45,7 @@ function HomeRankings(){
   return <section className="home-rankings" aria-labelledby="rankings-title">
     <div className="rankings-heading">
       <div><p className="eyebrow">Hall dos campeões</p><h2 id="rankings-title">Top 10 de cada jogo</h2>
-        <p className="muted">Melhor resultado por nickname. Os adversários do computador não participam.</p>
+        <p className="muted">Melhor resultado por nickname; na Luta Matemática, total de troféus de campeonatos. Os adversários do computador não participam.</p>
       </div>
       <span className="rankings-refresh">Atualização automática</span>
     </div>
@@ -53,6 +54,7 @@ function HomeRankings(){
       {RANKING_INFO.map(item=><article key={item.id} className="ranking-card">
         <header><h3>{item.title}</h3><p>{item.hint}</p></header>
         {boards===null?<p className="rankings-empty">Carregando classificação...</p>:
+          item.id==="math-fight"&&boards.fightUnavailable?<p className="rankings-warning" role="status">Ranking de troféus temporariamente indisponível.</p>:
           boards[item.id].length===0?<p className="rankings-empty">Sem resultados ainda. Seja o primeiro!</p>:
           <ol className="ranking-list">{boards[item.id].slice(0,10).map((entry,index)=>
             <li key={entry.nickname}><span className="ranking-place">{index+1}º</span>
@@ -282,7 +284,7 @@ export function App(){
       <Route path="/game/crazy-race" element={session?<CrazyRace session={session}/>:<Navigate to="/" replace/>}/>
       <Route path="/game/number-race" element={session?<NumberRace session={session}/>:<Navigate to="/" replace/>}/>
       <Route path="/game/math-football" element={session?<MathFootball session={session} onSessionChange={setSession}/>:<Navigate to="/" replace/>}/>
-      <Route path="/game/math-fight" element={session?<MathFight session={session}/>:<Navigate to="/" replace/>}/>
+      <Route path="/game/math-fight" element={session?<MathFight session={session} onSessionChange={setSession}/>:<Navigate to="/" replace/>}/>
       {GAME_CATALOG.filter(g=>g.id!=="property-math"&&g.id!=="crazy-race"&&g.id!=="number-race"&&g.id!=="math-football"&&g.id!=="math-fight").map(g=>
         <Route key={g.id} path={"/game/"+g.id} element={session?<GamePlaceholder id={g.id}/>:<Navigate to="/" replace/>}/>
       )}
