@@ -2,7 +2,7 @@ name: Math Fight validation
 on:
   pull_request:
   push:
-    branches: ["feat/math-fight-online-tournaments"]
+    branches: ["main", "feat/math-fight-online-tournaments"]
 concurrency:
   group: math-fight-validation-${{ github.ref }}
   cancel-in-progress: true
@@ -19,6 +19,8 @@ jobs:
           node-version: 22
       - run: npm install --legacy-peer-deps --no-audit --no-fund
       - run: npm run release:check
+      - name: Reproduce the exact Railway Docker build
+        run: docker build --progress=plain -t math-fight-release-check .
       - name: Install headless Chromium
         run: |
           npm install --no-save --package-lock=false --legacy-peer-deps --no-audit --no-fund playwright@1.58.2
