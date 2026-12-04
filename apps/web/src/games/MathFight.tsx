@@ -5,6 +5,7 @@ import type { ClientSession } from "../session";
 import { FighterFigure, type FighterPose } from "./FighterFigure";
 import { FIGHTER_STYLES, resolveFighterStyle, type FighterStyle } from "./fighter-styles";
 import { FightStage, type ArenaImpact } from "./FightStage";
+import { OnlineMathFight } from "./OnlineMathFight";
 import { FightHud } from "./FightHud";
 import { createImpactCue, exchangeTotalDuration, IMPACT_EFFECT_MS } from "./fight-impact";
 import { playSound } from "../experience";
@@ -39,6 +40,7 @@ const limitDamage=(secondsLeft:number,total:number,gloves:number)=>
   Math.min(30,12+Math.floor(12*Math.max(0,secondsLeft)/total)+gloves*2);
 export function MathFight({session}:{session:ClientSession}) {
   const [fighter,setFighter]=useState<Fighter>(()=>readProfile(session.nickname));
+  const [online,setOnline]=useState(()=>!!sessionStorage.getItem("math-fight-room:"+session.sessionId));
   const [phase,setPhase]=useState<Phase>("setup");
   const [duration,setDuration]=useState(30);
   const [playerHp,setPlayerHp]=useState(100);
@@ -215,6 +217,7 @@ export function MathFight({session}:{session:ClientSession}) {
     setFighter(old=>old.gloves>=3||old.coins<(old.gloves+1)*150?old:
       {...old,coins:old.coins-(old.gloves+1)*150,gloves:old.gloves+1});
   }
+  if(online)return <main id="main-content" className="fight-shell"><header className="fight-top"><h1>Luta Matemática</h1></header><OnlineMathFight session={session} color={fighter.color} style={fighter.style} onExit={()=>setOnline(false)}/></main>;
   return <main id="main-content" className={`fight-shell${phase!=="setup"?" fight-shell--battle":""}`}>
     <header className="fight-top"><Link className="button button-secondary" to="/lobby">← Voltar aos jogos</Link>
       <div><span className="eyebrow">Quinto jogo · Matemática em Movimento</span><h1>Luta Matemática</h1></div>
@@ -241,7 +244,7 @@ export function MathFight({session}:{session:ClientSession}) {
         <button className="button-secondary" disabled={fighter.gloves>=3||fighter.coins<(fighter.gloves+1)*150} onClick={buyGloves}>
           {fighter.gloves>=3?"Luvas no nível máximo":`Melhorar luvas · ${(fighter.gloves+1)*150} moedas`}
         </button>
-        <p className="muted">Primeira fase: modo solo disponível. Multiplayer e campeonatos ainda não estão implementados.</p>
+        <h3>Multiplayer e campeonatos</h3><p>Desafie outro jogador ou dispute um torneio mata-mata de 4 a 8 participantes. Somente campeonatos valem troféus.</p><button className="button-secondary" onClick={()=>setOnline(true)}>Jogar online / Campeonato</button>
       </div>
     </section>:<section className="fight-panel fight-battle">
       <FightHud playerName={fighter.name||session.nickname} playerHp={playerHp} cpuHp={cpuHp}
