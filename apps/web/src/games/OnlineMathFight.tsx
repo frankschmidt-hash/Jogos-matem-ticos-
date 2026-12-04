@@ -36,7 +36,6 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
  const disposed=useRef(false);
  const clock=useRef(0);
  const sequence=useRef(0);
- const applied=useRef(0);
  const saved=useRef<string|null>(sessionStorage.getItem(roomKey(session)));
  const update=(next:Room|null)=>{
    current.current=next;setRoom(next);
@@ -49,6 +48,7 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
    const response=await fetch(apiBase+"/api/fight/action",{method:"POST",headers:{"content-type":"application/json"},signal:AbortSignal.timeout(8000),body:JSON.stringify({...payload,sessionId:s.sessionId,reconnectToken:s.reconnectToken})});
    if(response.status===401){
      const renewed=await ensureActiveSession(s);
+     if(active.current.sessionId!==s.sessionId)throw new Error("Sessão renovada.");
      if(renewed.sessionId!==s.sessionId){sessionStorage.removeItem(roomKey(s));active.current=renewed;onSessionChange?.(renewed);update(null);throw new Error("Sessão renovada. Entre em uma nova sala.");}
      throw new Error("Reconectando. Tente novamente.");
    }
@@ -58,31 +58,39 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
  }
  async function fetchRooms(){
    try{
-     const response=await fetch(apiBase+"/api/fight/rooms",{cache:"no-store"});
+     const response=await fetch(apiBase+"/api/fight/rooms",{cache:"no-store",signal:AbortSignal.timeout(8000)});
      if(!response.ok)throw new Error("Lista indisponível");
      const data=await response.json() as {rooms:RoomList[]};
      if(!disposed.current){setRooms(data.rooms);setListError(false);}
    }catch{if(!disposed.current)setListError(true);}
  }
  async function perform(payload:Request,quiet=false){
+   // Polling must never hold up an answer: foreground actions and read-only
+   // refreshes have separate lanes, and only the newest response may update UI.
    if(quiet&&(pending.current||actionPending.current))return false;
-   if(!quiet){if(actionPending.current)return false;actionPending.current=true;setBusy(true);while(pending.current&&!disposed.current)await new Promise(resolve=>window.setTimeout(resolve,25));if(disposed.current){actionPending.current=false;return false;}}
-   pending.current=true;const serial=++sequence.current;
-   if(!quiet)setBusy(true);
+   if(!quiet&&actionPending.current)return false;
+   if(quiet)pending.current=true;
+   else{actionPending.current=true;setBusy(true);}
+   const serial=++sequence.current;
+   const identity=active.current.sessionId;
    try{
-     const identity=active.current.sessionId;
      const next=await request(payload);
      if(identity!==active.current.sessionId)return false;
-     if(!disposed.current&&serial>applied.current){applied.current=serial;update(next);setConnectionError("");if(!quiet)setError("");}
+     if(!disposed.current&&serial===sequence.current){
+       update(next);setConnectionError("");if(!quiet)setError("");
+     }
      return true;
    }catch(e){
-     if(!disposed.current){
+     if(!disposed.current&&serial===sequence.current){
        const message=e instanceof Error?e.message:"Falha na conexão.";
        if(quiet)setConnectionError(message);else setError(message);
        if(payload.action==="state"&&/Sala não encontrada|acesso negado/.test(message))update(null);
      }
-   return false;
-   }finally{pending.current=false;if(!quiet){actionPending.current=false;if(!disposed.current)setBusy(false);}}
+     return false;
+   }finally{
+     if(quiet)pending.current=false;
+     else{actionPending.current=false;if(!disposed.current)setBusy(false);}
+   }
  }
  useEffect(()=>{
    disposed.current=false;
