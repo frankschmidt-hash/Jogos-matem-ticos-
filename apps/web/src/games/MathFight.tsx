@@ -38,7 +38,7 @@ function newQuestion(session:ClientSession):MathQuestion {
 }
 const limitDamage=(secondsLeft:number,total:number,gloves:number)=>
   Math.min(30,12+Math.floor(12*Math.max(0,secondsLeft)/total)+gloves*2);
-export function MathFight({session}:{session:ClientSession}) {
+export function MathFight({session,onSessionChange}:{session:ClientSession;onSessionChange?:(active:ClientSession)=>void}) {
   const [fighter,setFighter]=useState<Fighter>(()=>readProfile(session.nickname));
   const [online,setOnline]=useState(()=>!!sessionStorage.getItem("math-fight-room:"+session.sessionId));
   const [phase,setPhase]=useState<Phase>("setup");
@@ -217,7 +217,7 @@ export function MathFight({session}:{session:ClientSession}) {
     setFighter(old=>old.gloves>=3||old.coins<(old.gloves+1)*150?old:
       {...old,coins:old.coins-(old.gloves+1)*150,gloves:old.gloves+1});
   }
-  if(online)return <main id="main-content" className="fight-shell"><header className="fight-top"><h1>Luta Matemática</h1></header><OnlineMathFight session={session} color={fighter.color} style={fighter.style} onExit={()=>setOnline(false)}/></main>;
+  if(online)return <main id="main-content" className="fight-shell"><header className="fight-top"><h1>Luta Matemática</h1></header><OnlineMathFight onSessionChange={onSessionChange} session={session} color={fighter.color} style={fighter.style} onExit={()=>setOnline(false)}/></main>;
   return <main id="main-content" className={`fight-shell${phase!=="setup"?" fight-shell--battle":""}`}>
     <header className="fight-top"><Link className="button button-secondary" to="/lobby">← Voltar aos jogos</Link>
       <div><span className="eyebrow">Quinto jogo · Matemática em Movimento</span><h1>Luta Matemática</h1></div>
