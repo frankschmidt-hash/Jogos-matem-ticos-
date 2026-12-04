@@ -19,6 +19,10 @@ jobs:
           node-version: 22
       - run: npm install --legacy-peer-deps --no-audit --no-fund
       - run: npm run release:check
+      - name: Verify patched Socket.IO WebSocket dependency
+        run: |
+          npm ls engine.io-client ws
+          npm audit --omit=dev --audit-level=high
       - name: Reproduce the exact Railway Docker build
         run: docker build --progress=plain -t math-fight-release-check .
       - name: Install headless Chromium
