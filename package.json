@@ -21,6 +21,9 @@
     "vite": "7.3.7"
   },
   "overrides": {
-    "vite": "7.3.7"
+    "vite": "7.3.7",
+    "engine.io-client": {
+      "ws": "8.23.0"
+    }
   }
 }
