@@ -12,7 +12,7 @@ const DEFAULT_APPEARANCE:FightAppearance={style:"Boxe",color:"#514bc8"};
 type Member={id:string;name:string;lastSeen:number;left:boolean;appearance:FightAppearance};
 type Answer={correct:boolean;elapsed:number};
 type Match={id:string;a:string;b:string;hp:[number,number];correct:[number,number];attempts:[number,number];time:[number,number];round:number;question:MathQuestion;openedAt:number;announced:boolean;deadline:number;answers:Map<string,Answer>;winner:string|null;done:boolean;lastHit:string|null};
-type Room={code:string;pin:string;host:string;capacity:number;grade:GradeSelection;duration:number;members:Member[];status:"waiting"|"playing"|"finished"|"cancelled";stage:number;matches:Match[];history:Match[];byes:string[];champion:string|null;id:string;updated:number;awarded:boolean;message:string};
+type Room={code:string;pin:string;host:string;capacity:number;grade:GradeSelection;duration:number;members:Member[];status:"waiting"|"playing"|"finished"|"cancelled";stage:number;matches:Match[];history:Match[];byes:string[];champion:string|null;id:string;updated:number;awarded:boolean;pendingAward:boolean;nextAwardRetry:number;message:string};
 const GRACE=45_000;
 const MAX_AGE=30*60_000;
 export const ROUND_READY_MS=2500;
@@ -22,6 +22,8 @@ const fail=(message:string):never=>{throw new Error(message);};
 export class TrophyStore {
   private wins:Record<string,RankEntry>={};
   private awarded=new Set<string>();
+  private loadFailure=false;
+  get available(){return !this.loadFailure;}
   constructor(private file:string|null=leaderboardFilePath()+".fight-trophies"){
     if(!file)return;
     try{
@@ -33,9 +35,10 @@ export class TrophyStore {
           this.wins["n:"+n.normalized]={...row,secondary:0};
       }
       this.awarded=new Set(data.awarded);
-    }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+    }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT"){this.loadFailure=true;this.wins={};this.awarded.clear();console.error("Ranking de troféus indisponível; arquivo original preservado",e);}}
   }
   award(id:string,nickname:string,now=Date.now()):boolean{
+    if(this.loadFailure)throw new Error("Arquivo de troféus indisponível. Nenhum dado existente será sobrescrito.");
     const n=validateNickname(nickname);
     if(!n.ok||isAutomatedSmokeNickname(nickname)||this.awarded.has(id))return false;
     const next={...this.wins,["n:"+n.normalized]:{nickname:n.clean,score:(this.wins["n:"+n.normalized]?.score??0)+1,secondary:0,achievedAt:now}};
@@ -72,7 +75,7 @@ export class FightRooms {
     if(this.rooms.size>=150)return fail("Limite de salas atingido.");
     if(![2,4,5,6,7,8].includes(capacity)||![20,30,40,60].includes(duration)||!/^([0-9]{3,6})?$/.test(pin))return fail("Configuração inválida.");
     let code:string;do{code=randomInt(100000,1000000).toString();}while(this.rooms.has(code));
-    const r:Room={code,pin,host:s.sessionId,capacity,grade:s.gradeLevel,duration,members:[this.member(s,now,appearance)],status:"waiting",stage:0,matches:[],history:[],byes:[],champion:null,id:randomUUID(),updated:now,awarded:false,message:""};
+    const r:Room={code,pin,host:s.sessionId,capacity,grade:s.gradeLevel,duration,members:[this.member(s,now,appearance)],status:"waiting",stage:0,matches:[],history:[],byes:[],champion:null,id:randomUUID(),updated:now,awarded:false,pendingAward:false,nextAwardRetry:0,message:""};
     this.rooms.set(code,r);this.notify(code);return this.snapshot(r,s.sessionId,now);
   }
   join(s:PlayerSession,code:string,pin:string,now=Date.now(),appearance:FightAppearance=DEFAULT_APPEARANCE){
@@ -148,13 +151,21 @@ export class FightRooms {
       const final=r.matches.find(m=>m.winner===r.champion);
       // A final deve ter participação matemática real dos dois competidores.
       if(r.capacity>=4&&r.matches.length===1&&r.byes.length===0&&final&&final.correct[final.a===r.champion?0:1]>0&&final.attempts.every(n=>n>0)){
-        try{r.awarded=this.trophies.award(r.id,r.members.find(m=>m.id===r.champion)!.name,now);}
-        catch{r.message="Falha ao salvar troféu. Procure o responsável pelo portal.";}
+        r.pendingAward=true;this.persistAward(r,now);
       }
       if(r.capacity>=4&&!r.awarded&&!r.message)r.message="Final sem participação matemática suficiente dos dois jogadores; nenhum troféu concedido.";
       this.notify(r.code);return;
     }
     this.openStage(r,winners,now);
+  }
+  private persistAward(r:Room,now:number){
+    if(!r.pendingAward||!r.champion||now<r.nextAwardRetry)return;
+    try{
+      r.awarded=this.trophies.award(r.id,r.members.find(m=>m.id===r.champion)!.name,now);
+      r.pendingAward=false;r.message=r.awarded?"":"Resultado não elegível para o ranking.";this.notify(r.code);
+    }catch(error){
+      r.nextAwardRetry=now+30_000;r.message="Troféu pendente de gravação. O servidor tentará novamente.";console.error("Falha de gravação do troféu",r.id,error);this.notify(r.code);
+    }
   }
   tick(now=Date.now()){
     for(const r of this.rooms.values()){
@@ -174,7 +185,8 @@ export class FightRooms {
           else if(!m.announced&&now>=m.openedAt){m.announced=true;this.notify(r.code);}
         }
         this.advance(r,now);
-      }else if(now-r.updated>MAX_AGE)this.rooms.delete(r.code);
+      }else if(r.pendingAward){this.persistAward(r,now);}
+      else if(now-r.updated>MAX_AGE)this.rooms.delete(r.code);
     }
   }
   private snapshot(r:Room,id:string,now:number){
@@ -182,7 +194,7 @@ export class FightRooms {
     const mine=r.matches.find(m=>m.a===id||m.b===id);
     const myIndex=mine?.a===id?0:1;
     return {code:r.code,capacity:r.capacity,grade:r.grade,duration:r.duration,status:r.status,stage:r.stage,host:r.host===id,serverNow:now,
-      members:r.members.map(m=>({name:m.name,connected:!m.left&&now-m.lastSeen<=GRACE})),champion:name(r.champion),awarded:r.awarded,message:r.message,
+      members:r.members.map(m=>({name:m.name,connected:!m.left&&now-m.lastSeen<=GRACE})),champion:name(r.champion),awarded:r.awarded,pendingAward:r.pendingAward,message:r.message,
       byes:r.byes.map(name),matches:[...r.history,...(r.status==="finished"||r.status==="cancelled"?[]:r.matches)].map(m=>({id:m.id,a:name(m.a),b:name(m.b),winner:name(m.winner),done:m.done})),
       fight:mine?{id:mine.id,opponent:name(myIndex===0?mine.b:mine.a),opponentAppearance:r.members.find(m=>m.id===(myIndex===0?mine.b:mine.a))?.appearance??DEFAULT_APPEARANCE,hp:mine.hp[myIndex],opponentHp:mine.hp[myIndex===0?1:0],round:mine.round,openedAt:mine.openedAt,deadline:mine.deadline,done:mine.done,winner:name(mine.winner),hit:mine.lastHit===null?null:mine.lastHit===id?"player":"opponent",answered:mine.answers.has(id),expression:mine.done||now<mine.openedAt?null:mine.question.expression}:null};
   }
