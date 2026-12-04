@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FightRooms, TrophyStore, ROUND_READY_MS, MAX_FIGHT_ROUNDS } from "./fight-rooms";
@@ -117,6 +117,17 @@ describe("Luta online",()=>{
    expect(reload.award("third","Aluno11",22)).toBe(true);
    expect(reload.snapshot()[0]?.score).toBe(3);
    expect(reload.snapshot()).toHaveLength(10);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+ });
+ it("isola arquivo de troféus corrompido e não sobrescreve dados",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"fight-corrupt-"));
+  try{
+   const path=join(dir,"trophies.json");
+   writeFileSync(path,"{arquivo incompleto","utf8");
+   const store=new TrophyStore(path);
+   expect(store.available).toBe(false);
+   expect(()=>store.award("tournament","Aluno1",1)).toThrow(/indisponível/);
+   expect(readFileSync(path,"utf8")).toBe("{arquivo incompleto");
   }finally{rmSync(dir,{recursive:true,force:true});}
  });
  it("não entrega troféu por ausência total dos adversários",()=>{
