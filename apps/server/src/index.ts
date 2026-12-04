@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { netWorth } from "@jogos/property-game";
-import { FightRooms, TrophyStore } from "./fight-rooms";
+import { FightRooms, TrophyStore, FIGHT_STYLES, FIGHT_COLORS, MAX_FIGHT_ROUNDS } from "./fight-rooms";
 import { LeaderboardStore, LEADERBOARD_GAMES, SCORE_LIMITS } from "./leaderboard";
 import { Server } from "socket.io";
 import {
@@ -113,11 +113,12 @@ const saveOnlineRank=(run:object,game:typeof LEADERBOARD_GAMES[number],
 
 const fightRequest=z.object({
  sessionId:z.string().uuid(),reconnectToken:z.string().min(1).max(200),
- action:z.enum(["create","join","state","start","answer","leave"]),
+ action:z.enum(["create","join","state","start","answer","leave","recover"]),
  code:z.string().regex(/^\d{6}$/).optional(),pin:z.string().regex(/^(\d{3,6})?$/).optional(),
  capacity:z.union([z.literal(2),z.literal(4),z.literal(5),z.literal(6),z.literal(7),z.literal(8)]).optional(),
  duration:z.union([z.literal(20),z.literal(30),z.literal(40),z.literal(60)]).optional(),
- matchId:z.string().uuid().optional(),round:z.number().int().min(1).max(12).optional(),answer:z.string().trim().min(1).max(80).optional()
+ appearance:z.object({style:z.enum(FIGHT_STYLES),color:z.enum(FIGHT_COLORS)}).strict().optional(),
+ matchId:z.string().uuid().optional(),round:z.number().int().min(1).max(MAX_FIGHT_ROUNDS).optional(),answer:z.string().trim().min(1).max(80).optional()
 }).strict();
 app.get("/api/fight/rooms",async (_request,reply)=>reply.header("Cache-Control","no-store").send({ok:true,rooms:fightRooms.list()}));
 app.post("/api/fight/action",async(request,reply)=>{
@@ -128,13 +129,14 @@ app.post("/api/fight/action",async(request,reply)=>{
  try{session=manager.heartbeat(d.sessionId,d.reconnectToken);}
  catch{return reply.code(401).send({ok:false,error:"Sessão inválida ou expirada."});}
  try{
-   roomInfrastructure.assertActionRate("fight:"+d.action+":"+session.sessionId,session.sessionId,Date.now(),d.action==="state"?120:d.action==="answer"?90:20,60_000);
+   roomInfrastructure.assertActionRate("fight:"+d.action+":"+session.sessionId,session.sessionId,Date.now(),d.action==="state"||d.action==="recover"?120:d.action==="answer"?90:20,60_000);
    let room;
-   if(d.action==="create")room=fightRooms.create(session,d.capacity??2,d.pin??"",d.duration??30);
+   if(d.action==="create")room=fightRooms.create(session,d.capacity??2,d.pin??"",d.duration??30,Date.now(),d.appearance);
+   else if(d.action==="recover")room=fightRooms.recover(session);
    else{
      if(!d.code)throw new Error("Informe o código da sala.");
      switch(d.action){
-       case "join":room=fightRooms.join(session,d.code,d.pin??"");break;
+       case "join":room=fightRooms.join(session,d.code,d.pin??"",Date.now(),d.appearance);break;
        case "state":room=fightRooms.state(session,d.code);break;
        case "start":room=fightRooms.start(session,d.code);break;
        case "answer":
