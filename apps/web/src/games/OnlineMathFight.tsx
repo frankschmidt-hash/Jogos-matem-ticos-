@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { io } from "socket.io-client";
 import { apiBase, ensureActiveSession, type ClientSession } from "../session";
 import { FightHud } from "./FightHud";
 import { FightStage } from "./FightStage";
@@ -88,10 +89,19 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
    const refresh=()=>{if(saved.current)void perform({action:"state",code:saved.current},true);};
    void perform(saved.current?{action:"state",code:saved.current}:{action:"recover"},true).finally(()=>{if(!disposed.current)setRecovering(false);});void fetchRooms();
    const stateTimer=window.setInterval(refresh,1200);
-   const listTimer=window.setInterval(()=>{if(!current.current)void fetchRooms();},5000);
+   const listTimer=window.setInterval(()=>{if(!current.current){void fetchRooms();if(!saved.current)void perform({action:"recover"},true);}},5000);
    const clockTimer=window.setInterval(()=>setRemaining(Math.max(0,Math.ceil(((current.current?.fight?.deadline??0)-(Date.now()+clock.current))/1000))),100);
    return()=>{disposed.current=true;window.clearInterval(stateTimer);window.clearInterval(listTimer);window.clearInterval(clockTimer);};
  },[]);
+ useEffect(()=>{
+   if(!room?.code)return;
+   const code=room.code;
+   const socket=io(apiBase||window.location.origin,{transports:["websocket","polling"],autoConnect:false,forceNew:true});
+   const subscribe=()=>{const s=active.current;socket.emit("fight:subscribe",{sessionId:s.sessionId,reconnectToken:s.reconnectToken,code});};
+   const changed=(changedCode:string)=>{if(changedCode===saved.current)void perform({action:"state",code:changedCode},true);};
+   socket.on("connect",subscribe);socket.on("fight:changed",changed);socket.connect();
+   return()=>{socket.off("connect",subscribe);socket.off("fight:changed",changed);socket.disconnect();};
+ },[room?.code,session.sessionId]);
  useEffect(()=>{setAnswer("");},[room?.fight?.id,room?.fight?.round]);
  const leave=async()=>{if(room){const ok=await perform({action:"leave",code:room.code});if(!ok)return false;}else update(null);void fetchRooms();return true;};
  const exit=async()=>{if(room?.status==="playing"){setError("Saia da sala antes de voltar. Sair durante a luta significa desistir.");return;}if(await leave())onExit();};
@@ -100,7 +110,7 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
  const myPose:FighterPose=f?.done?(f.winner===session.nickname?"victory":"defeat"):f?.hit==="player"?"jab":f?.hit==="opponent"?"hit":"idle";
  const otherPose:FighterPose=f?.done?(f.winner===session.nickname?"defeat":"victory"):f?.hit==="opponent"?"jab":f?.hit==="player"?"hit":"idle";
  return <section className="fight-panel" aria-label="Luta online">
-   <div className="fight-result-actions"><button className="button-secondary" disabled={busy} onClick={()=>void exit()}>Voltar aos modos</button>{room&&<button className="button-secondary" disabled={busy} onClick={()=>void leave()}>Sair da sala</button>}</div>
+   <div className="fight-result-actions"><button className="button-secondary" disabled={busy||recovering} onClick={()=>void exit()}>Voltar aos modos</button>{room&&<button className="button-secondary" disabled={busy} onClick={()=>void leave()}>Sair da sala</button>}</div>
    <h2>{room?room.capacity===2?"Duelo online":"Campeonato mata-mata":"Luta contra outros jogadores"}</h2>
    {error&&<p role="alert" className="error">{error}</p>}
    {connectionError&&<p role="status" className="muted">Conexão: {connectionError}</p>}
@@ -116,7 +126,7 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
      <div className="fight-panel"><h3>Entrar em uma sala</h3>
        <label>Código da sala<input value={code} inputMode="numeric" maxLength={6} onChange={e=>setCode(e.target.value.replace(/\D/g,""))}/></label>
        <label>PIN da sala (se houver)<input value={joinPin} inputMode="numeric" maxLength={6} onChange={e=>setJoinPin(e.target.value.replace(/\D/g,""))}/></label>
-       <button disabled={busy||!!saved.current||code.length!==6} onClick={()=>void perform({action:"join",code,pin:joinPin,appearance:{style,color}})}>Entrar</button>
+       <button disabled={busy||recovering||!!saved.current||code.length!==6} onClick={()=>void perform({action:"join",code,pin:joinPin,appearance:{style,color}})}>Entrar</button>
        <h3>Salas disponíveis</h3>
        {listError?<p role="status">Lista indisponível. Tente atualizar.</p>:rooms.length===0?<p>Nenhuma sala aberta.</p>:<ul>{rooms.map(r=><li key={r.code}><strong>{r.host}</strong> · {r.players}/{r.capacity} · {level(r.grade)} {r.private?"· PIN obrigatório":""} <button className="button-secondary" disabled={busy||r.grade!==session.gradeLevel} onClick={()=>setCode(r.code)}>Selecionar {r.code}</button></li>)}</ul>}
        <button className="button-secondary" onClick={()=>void fetchRooms()}>Atualizar salas</button>
@@ -127,13 +137,13 @@ export function OnlineMathFight({session,color,style,onExit,onSessionChange}:{se
      {room.status==="waiting"?<><p role="status">Aguardando todos os participantes.</p>{room.host&&<button disabled={busy||room.members.length!==room.capacity} onClick={()=>void perform({action:"start",code:room.code})}>Iniciar {room.capacity===2?"duelo":"campeonato"}</button>}</>:<>
        {room.capacity>2&&<div><h3>Chave eliminatória — etapa {room.stage}</h3><ol>{room.matches.map(m=><li key={m.id}>{m.a} × {m.b} — {m.done?m.winner?"Vencedor: "+m.winner:"Sem vencedor":"Em combate"}</li>)}</ol>{room.byes.length>0&&<p>Avançam direto nesta etapa: {room.byes.join(", ")}</p>}</div>}
        {f&&room.status==="playing"?<div className="fight-battle">
-         <FightHud playerName={session.nickname} opponentName={f.opponent} playerHp={f.hp} cpuHp={f.opponentHp} remaining={remaining} duration={room.duration} turn="attack" active={!f.done} resolving={f.answered}/>
+         <FightHud playerName={session.nickname} opponentName={f.opponent} playerHp={f.hp} cpuHp={f.opponentHp} remaining={remaining} duration={room.duration} turn="attack" active={!f.done} resolving={f.answered||!f.expression}/>
          <div className="fight-arena"><FightStage motion={{player:myPose,cpu:otherPose,caption:"",seq:f.round}} impact={null} color={color} fighterStyle={style} opponentName={f.opponent} opponentStyle={f.opponentAppearance.style} opponentColor={f.opponentAppearance.color}/></div>
          {f.done?<p role="status">{f.winner===session.nickname?"Você venceu! Aguarde a próxima etapa.":"Combate encerrado. Aguarde o resultado da competição."}</p>:!f.expression?<p role="status">Prepare-se! A próxima questão será liberada automaticamente.</p>:<div className="fight-math"><p>Rodada {f.round} · {remaining}s. Responda corretamente antes do rival para acertar o golpe.</p>
          <div className="math-expression">{f.expression} = ?</div>
          <form onSubmit={submit} className="fight-answer"><input aria-label="Resposta matemática" autoComplete="off" inputMode="decimal" value={answer} onChange={e=>setAnswer(e.target.value)} disabled={!f.expression||f.answered||busy||remaining===0}/><button disabled={f.answered||busy||remaining===0||!answer.trim()}>Confirmar</button></form>
          {f.answered&&<p role="status">Resposta registrada. Aguarde a outra resposta ou o prazo.</p>}</div>}
-       </div>:room.status==="playing"?<p role="status">Aguarde os combates da etapa. A chave será atualizada automaticamente.</p>:<div className="fight-result"><h3>{room.champion?"Vencedor: "+room.champion:"Competição encerrada"}</h3><p>{room.awarded?"1 troféu concedido ao campeão e registrado no ranking.":room.capacity===2?"Duelo amistoso — nenhum troféu.":room.message||"Nenhum troféu concedido."}</p><button disabled={busy} onClick={()=>void leave()}>Nova sala</button></div>}
+       </div>:room.status==="playing"?<p role="status">Aguarde os combates da etapa. A chave será atualizada automaticamente.</p>:<div className="fight-result"><h3>{room.champion?"Vencedor: "+room.champion:"Competição encerrada"}</h3><p>{room.awarded?"1 troféu concedido ao campeão e registrado no ranking.":room.capacity===2?(room.champion?"Duelo amistoso — nenhum troféu.":room.message):room.message||"Nenhum troféu concedido."}</p><button disabled={busy} onClick={()=>void leave()}>Nova sala</button></div>}
      </>}
    </>}
  </section>;
